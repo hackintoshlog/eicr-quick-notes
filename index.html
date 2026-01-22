@@ -1,0 +1,761 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0b0c" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <title>EICR Quick Notes</title>
+  <style>
+    :root { --bg:#0b0b0c; --card:#141416; --muted:#9aa0a6; --text:#f1f3f4; --line:#26282b; --accent:#4f8cff; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family: -apple-system, system-ui, Segoe UI, Roboto, Arial, sans-serif; background:var(--bg); color:var(--text); }
+    header { position:sticky; top:0; z-index:5; background:rgba(11,11,12,.92); backdrop-filter: blur(10px); border-bottom:1px solid var(--line); padding:12px 14px; }
+    header .row { display:flex; align-items:center; gap:10px; }
+    header h1 { font-size:16px; margin:0; font-weight:700; letter-spacing:.2px; }
+    .container { padding:14px; max-width: 980px; margin:0 auto; }
+    .grid { display:grid; grid-template-columns: 1fr; gap:12px; }
+    @media (min-width: 980px) { .grid { grid-template-columns: 360px 1fr; } }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:12px; }
+    .card h2 { margin:0 0 8px 0; font-size:14px; color:#dfe3e7; }
+    .muted { color:var(--muted); font-size:12px; }
+    .btn { appearance:none; border:1px solid var(--line); background:#1b1d20; color:var(--text); padding:10px 12px; border-radius:12px; font-weight:600; cursor:pointer; }
+    .btn.primary { background:var(--accent); border-color:transparent; color:#081018; }
+    .btn.danger { background:#2a1515; border-color:#4a2424; color:#ffd3d3; }
+    .btn:disabled { opacity:.5; cursor:not-allowed; }
+    .btn-row { display:flex; gap:8px; flex-wrap:wrap; }
+
+    .list { display:flex; flex-direction:column; gap:10px; }
+    .job-item { padding:10px; border:1px solid var(--line); border-radius:12px; background:#111214; cursor:pointer; }
+    .job-item:hover { border-color:#34373b; }
+    .job-title { font-weight:800; font-size:14px; margin:0; }
+    .job-sub { margin-top:6px; display:flex; gap:10px; flex-wrap:wrap; color:var(--muted); font-size:12px; }
+
+    label { display:block; font-size:12px; color:var(--muted); margin:10px 0 6px; }
+    input, select, textarea {
+      width:100%; padding:10px 10px; border-radius:12px; border:1px solid var(--line);
+      background:#0f1012; color:var(--text); outline:none;
+    }
+    textarea { min-height: 90px; resize: vertical; }
+    .row2 { display:grid; grid-template-columns: 1fr 1fr; gap:10px; }
+    .row3 { display:grid; grid-template-columns: 1fr 1fr 1fr; gap:10px; }
+    @media (max-width: 520px) { .row2, .row3 { grid-template-columns:1fr; } }
+
+    .pill { display:inline-flex; gap:6px; align-items:center; padding:4px 8px; border-radius:999px; background:#0f1012; border:1px solid var(--line); color:var(--muted); font-size:12px; }
+    .hr { height:1px; background:var(--line); margin:12px 0; }
+
+    .topnav { display:flex; gap:8px; margin-left:auto; }
+    .linkbtn { border:none; background:transparent; color:var(--muted); cursor:pointer; font-weight:700; }
+    .linkbtn:hover { color:var(--text); }
+
+    .toast { position:fixed; left:50%; transform:translateX(-50%); bottom:18px; background:#111214; border:1px solid var(--line);
+      padding:10px 12px; border-radius:12px; color:var(--text); font-size:13px; display:none; max-width:90vw; }
+    .toast.show { display:block; }
+  </style>
+</head>
+<body>
+<header>
+  <div class="row">
+    <h1 id="title">EICR Quick Notes</h1>
+    <div class="topnav">
+      <button class="linkbtn" id="btnHome" style="display:none;">Jobs</button>
+      <button class="linkbtn" id="btnNewJob">+ New job</button>
+    </div>
+  </div>
+</header>
+
+<div class="container">
+  <div class="grid">
+    <div class="card" id="jobsCard">
+      <h2>Jobs</h2>
+      <div class="muted">Tap a job to enter circuits. Data saves on your iPad.</div>
+      <div class="hr"></div>
+      <div class="list" id="jobsList"></div>
+    </div>
+
+    <div class="card" id="detailCard">
+      <h2 id="detailTitle">Select a job</h2>
+      <div class="muted" id="detailSub">Or create a new job to start.</div>
+      <div id="detailBody" style="display:none;"></div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const STORAGE_KEY = "eicrQuickNotes_v1";
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return { jobs: [], selectedJobId: null };
+    return JSON.parse(raw);
+  } catch {
+    return { jobs: [], selectedJobId: null };
+  }
+}
+
+function saveState() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+}
+
+function uid() {
+  return Math.random().toString(16).slice(2) + "-" + Date.now().toString(16);
+}
+
+function nowISO() { return new Date().toISOString(); }
+
+function toast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  setTimeout(() => t.classList.remove("show"), 1800);
+}
+
+function escCSV(s) {
+  s = (s ?? "").toString();
+  const needs = /[,"\n\r]/.test(s);
+  if (!needs) return s;
+  return '"' + s.replaceAll('"','""') + '"';
+}
+
+function newJob() {
+  return {
+    id: uid(),
+    createdAt: nowISO(),
+    jobName: "",
+    client: "",
+    address: "",
+    dbDefault: "",
+    earthingSystem: "",
+    zeDefault: "",
+    circuits: []
+  };
+}
+
+function newCircuit(job) {
+  return {
+    id: uid(),
+    date: nowISO(),
+    template: "Radial",
+    db: job?.dbDefault || "",
+    circuitRef: "",
+    description: "",
+
+    useJobZe: true,
+    zeOverride: "",
+
+    deviceType: "RCBO",
+    deviceRatingA: "",
+    deviceCurve: "B",
+    rcdType: "A",
+    idn_mA: "",
+
+    r1r2_ohm: "",
+
+    ring_r1: "",
+    ring_rn: "",
+    ring_r2: "",
+
+    ir_v: "500",
+    ir_ln: "",
+    ir_le: "",
+    ir_ne: "",
+
+    polarityPass: true,
+
+    zs: "",
+    pfc: "",
+
+    rcd_half_trip: false,
+    rcd_half_ms: "",
+    rcd_1x_0: "",
+    rcd_1x_180: "",
+    rcd_5x_0: "",
+    rcd_5x_180: "",
+    rcd_ramp: "",
+
+    notes: ""
+  };
+}
+
+function zeUsed(job, c) {
+  if (c.useJobZe) return { used: job.zeDefault, source: "JOB" };
+  return { used: c.zeOverride, source: "OVERRIDE" };
+}
+
+const CSV_HEADERS = [
+  "date",
+  "jobName","client","address",
+  "db","circuitRef","description","template",
+  "earthingSystem",
+  "ze_job_ohm","ze_override_ohm","ze_used_ohm","ze_source",
+  "deviceType","deviceRatingA","deviceCurve","rcdType","idn_mA",
+  "r1r2_ohm",
+  "ring_r1_ohm","ring_rn_ohm","ring_r2_ohm",
+  "ir_v","ir_ln_mohm","ir_le_mohm","ir_ne_mohm",
+  "polarity_pass",
+  "zs_ohm","pfc_kA",
+  "rcd_half_trip","rcd_half_ms",
+  "rcd_1x_0_ms","rcd_1x_180_ms",
+  "rcd_5x_0_ms","rcd_5x_180_ms",
+  "rcd_ramp_mA",
+  "notes"
+];
+
+function jobToCSV(job) {
+  const lines = [];
+  lines.push(CSV_HEADERS.join(","));
+  for (const c of job.circuits) {
+    const z = zeUsed(job, c);
+    const row = [
+      c.date,
+      job.jobName, job.client, job.address,
+      c.db, c.circuitRef, c.description, c.template,
+      job.earthingSystem,
+      job.zeDefault,
+      c.zeOverride,
+      z.used,
+      z.source,
+      c.deviceType, c.deviceRatingA, c.deviceCurve, c.rcdType, c.idn_mA,
+      c.r1r2_ohm,
+      c.ring_r1, c.ring_rn, c.ring_r2,
+      c.ir_v, c.ir_ln, c.ir_le, c.ir_ne,
+      c.polarityPass ? "PASS" : "FAIL",
+      c.zs, c.pfc,
+      c.rcd_half_trip ? "Y" : "N", c.rcd_half_ms,
+      c.rcd_1x_0, c.rcd_1x_180,
+      c.rcd_5x_0, c.rcd_5x_180,
+      c.rcd_ramp,
+      c.notes
+    ].map(escCSV);
+    lines.push(row.join(","));
+  }
+  return lines.join("\n") + "\n";
+}
+
+async function exportCSV(job) {
+  const csv = jobToCSV(job);
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+  const filenameBase = (job.jobName || "eicr_results").replaceAll("/", "-").trim();
+  const filename = (filenameBase || "eicr_results") + ".csv";
+
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [new File([blob], filename, { type: "text/csv" })] })) {
+      const file = new File([blob], filename, { type: "text/csv" });
+      await navigator.share({ files: [file], title: "EICR CSV" });
+      toast("Shared CSV");
+      return;
+    }
+  } catch (e) {}
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  toast("Downloaded CSV");
+}
+
+let state = loadState();
+
+const jobsListEl = document.getElementById("jobsList");
+const detailBodyEl = document.getElementById("detailBody");
+const detailTitleEl = document.getElementById("detailTitle");
+const detailSubEl = document.getElementById("detailSub");
+const btnNewJob = document.getElementById("btnNewJob");
+const btnHome = document.getElementById("btnHome");
+
+btnNewJob.addEventListener("click", () => {
+  const j = newJob();
+  j.jobName = `Job ${state.jobs.length + 1}`;
+  state.jobs.unshift(j);
+  state.selectedJobId = j.id;
+  saveState();
+  render();
+  toast("Job created");
+});
+
+btnHome.addEventListener("click", () => {
+  state.selectedJobId = null;
+  saveState();
+  render();
+});
+
+function selectJob(id) {
+  state.selectedJobId = id;
+  saveState();
+  render();
+}
+
+function deleteJob(id) {
+  const idx = state.jobs.findIndex(j => j.id === id);
+  if (idx >= 0) state.jobs.splice(idx, 1);
+  if (state.selectedJobId === id) state.selectedJobId = null;
+  saveState();
+  render();
+  toast("Job deleted");
+}
+
+function upsertJob(job) {
+  const idx = state.jobs.findIndex(j => j.id === job.id);
+  if (idx >= 0) state.jobs[idx] = job;
+  else state.jobs.unshift(job);
+  saveState();
+}
+
+function renderJobsList() {
+  jobsListEl.innerHTML = "";
+  if (state.jobs.length === 0) {
+    jobsListEl.innerHTML = `<div class="muted">No jobs yet. Tap “+ New job”.</div>`;
+    return;
+  }
+
+  for (const job of state.jobs) {
+    const item = document.createElement("div");
+    item.className = "job-item";
+    item.addEventListener("click", () => selectJob(job.id));
+
+    const title = document.createElement("div");
+    title.className = "job-title";
+    title.textContent = job.jobName || "Untitled job";
+
+    const sub = document.createElement("div");
+    sub.className = "job-sub";
+    sub.innerHTML = `
+      <span class="pill">Circuits: ${job.circuits.length}</span>
+      <span class="pill">Ze: ${job.zeDefault || "—"} Ω</span>
+      ${job.earthingSystem ? `<span class="pill">${job.earthingSystem}</span>` : ""}
+    `;
+
+    const del = document.createElement("button");
+    del.className = "btn danger";
+    del.style.marginTop = "10px";
+    del.textContent = "Delete job";
+    del.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (confirm("Delete this job?")) deleteJob(job.id);
+    });
+
+    item.appendChild(title);
+    item.appendChild(sub);
+    item.appendChild(del);
+
+    jobsListEl.appendChild(item);
+  }
+}
+
+function renderJobDetail(job) {
+  btnHome.style.display = "inline";
+  detailBodyEl.style.display = "block";
+  detailTitleEl.textContent = job.jobName || "Job";
+  detailSubEl.textContent = "Job defaults + circuits. Export CSV to Files/iCloud.";
+
+  const circuitsList = job.circuits.map(c => {
+    const z = zeUsed(job, c);
+    return `
+      <div class="job-item" data-cid="${c.id}">
+        <div class="job-title">${escHTML(c.circuitRef || "—")} — ${escHTML(c.description || "No description")}</div>
+        <div class="job-sub">
+          <span class="pill">R1+R2: ${escHTML(c.r1r2_ohm || "—")} Ω</span>
+          <span class="pill">Zs: ${escHTML(c.zs || "—")} Ω</span>
+          <span class="pill">Ze: ${escHTML(z.used || "—")} (${z.source})</span>
+          <span class="pill">${escHTML(c.template)}</span>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  detailBodyEl.innerHTML = `
+    <div class="card" style="margin-bottom:12px;">
+      <h2>Job info</h2>
+
+      <label>Job name</label>
+      <input id="job_jobName" value="${escAttr(job.jobName)}" />
+
+      <div class="row2">
+        <div>
+          <label>Client</label>
+          <input id="job_client" value="${escAttr(job.client)}" />
+        </div>
+        <div>
+          <label>Address</label>
+          <input id="job_address" value="${escAttr(job.address)}" />
+        </div>
+      </div>
+
+      <div class="row3">
+        <div>
+          <label>DB default</label>
+          <input id="job_dbDefault" value="${escAttr(job.dbDefault)}" />
+        </div>
+        <div>
+          <label>Earthing system</label>
+          <select id="job_earthingSystem">
+            <option value="" ${job.earthingSystem===""?"selected":""}>—</option>
+            <option value="TN-S" ${job.earthingSystem==="TN-S"?"selected":""}>TN-S</option>
+            <option value="TN-C-S" ${job.earthingSystem==="TN-C-S"?"selected":""}>TN-C-S</option>
+            <option value="TT" ${job.earthingSystem==="TT"?"selected":""}>TT</option>
+          </select>
+        </div>
+        <div>
+          <label>Ze default (Ω)</label>
+          <input inputmode="decimal" id="job_zeDefault" value="${escAttr(job.zeDefault)}" />
+        </div>
+      </div>
+
+      <div class="btn-row" style="margin-top:12px;">
+        <button class="btn primary" id="btnAddCircuit">+ Add circuit row</button>
+        <button class="btn" id="btnExportCSV" ${job.circuits.length===0?"disabled":""}>Export CSV</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Circuits (${job.circuits.length})</h2>
+      <div class="muted">Tap a circuit to edit. Use the delete button inside edit.</div>
+      <div class="hr"></div>
+      <div class="list" id="circuitsList">
+        ${job.circuits.length ? circuitsList : `<div class="muted">No circuits yet.</div>`}
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:12px; display:none;" id="circuitEditorWrap"></div>
+  `;
+
+  const bind = (id, key) => {
+    const el = document.getElementById(id);
+    el.addEventListener("input", () => {
+      job[key] = el.value;
+      upsertJob(job);
+      renderJobsList();
+    });
+  };
+  bind("job_jobName", "jobName");
+  bind("job_client", "client");
+  bind("job_address", "address");
+  bind("job_dbDefault", "dbDefault");
+  bind("job_zeDefault", "zeDefault");
+  document.getElementById("job_earthingSystem").addEventListener("change", (e) => {
+    job.earthingSystem = e.target.value;
+    upsertJob(job);
+    renderJobsList();
+  });
+
+  document.getElementById("btnExportCSV").addEventListener("click", () => exportCSV(job));
+
+  document.getElementById("btnAddCircuit").addEventListener("click", () => {
+    const c = newCircuit(job);
+    job.circuits.unshift(c);
+    upsertJob(job);
+    renderJobDetail(job);
+    openCircuitEditor(job, c.id);
+    toast("Circuit added");
+  });
+
+  const cl = document.getElementById("circuitsList");
+  cl.querySelectorAll("[data-cid]").forEach(el => {
+    el.addEventListener("click", () => openCircuitEditor(job, el.getAttribute("data-cid")));
+  });
+}
+
+function openCircuitEditor(job, circuitId) {
+  const wrap = document.getElementById("circuitEditorWrap");
+  wrap.style.display = "block";
+  const c = job.circuits.find(x => x.id === circuitId);
+  if (!c) return;
+
+  const showRing = c.template === "Ring final";
+
+  wrap.innerHTML = `
+    <h2>Edit circuit</h2>
+    <div class="muted">Single-screen entry. Saves instantly.</div>
+    <div class="hr"></div>
+
+    <div class="row2">
+      <div>
+        <label>Template</label>
+        <select id="c_template">
+          ${["Radial","Ring final","3-Phase","Submain","Custom"].map(t =>
+            `<option value="${t}" ${c.template===t?"selected":""}>${t}</option>`
+          ).join("")}
+        </select>
+      </div>
+      <div>
+        <label>DB</label>
+        <input id="c_db" value="${escAttr(c.db)}" placeholder="${escAttr(job.dbDefault||"")}"/>
+      </div>
+    </div>
+
+    <div class="row2">
+      <div>
+        <label>Circuit ref</label>
+        <input id="c_ref" value="${escAttr(c.circuitRef)}" />
+      </div>
+      <div>
+        <label>Description</label>
+        <input id="c_desc" value="${escAttr(c.description)}" />
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:10px; background:#111214;">
+      <h2>Supply / Origin</h2>
+      <label><input type="checkbox" id="c_useJobZe" ${c.useJobZe?"checked":""} /> Use job Ze</label>
+      <div class="row2">
+        <div>
+          <label>Job Ze (Ω)</label>
+          <input value="${escAttr(job.zeDefault)}" disabled />
+        </div>
+        <div>
+          <label>Ze override (Ω)</label>
+          <input inputmode="decimal" id="c_zeOverride" value="${escAttr(c.zeOverride)}" ${c.useJobZe?"disabled":""} />
+        </div>
+      </div>
+    </div>
+
+    <div class="row3">
+      <div>
+        <label>Device type</label>
+        <select id="c_deviceType">
+          ${["MCB","RCBO","RCD","Fuse"].map(t => `<option value="${t}" ${c.deviceType===t?"selected":""}>${t}</option>`).join("")}
+        </select>
+      </div>
+      <div>
+        <label>Rating (A)</label>
+        <input inputmode="decimal" id="c_deviceRatingA" value="${escAttr(c.deviceRatingA)}" />
+      </div>
+      <div>
+        <label>Curve</label>
+        <select id="c_deviceCurve">
+          ${["B","C","D"].map(t => `<option value="${t}" ${c.deviceCurve===t?"selected":""}>${t}</option>`).join("")}
+        </select>
+      </div>
+    </div>
+
+    <div class="row3">
+      <div>
+        <label>RCD type</label>
+        <select id="c_rcdType">
+          ${["AC","A","F","B"].map(t => `<option value="${t}" ${c.rcdType===t?"selected":""}>${t}</option>`).join("")}
+        </select>
+      </div>
+      <div>
+        <label>IΔn (mA)</label>
+        <input inputmode="decimal" id="c_idn" value="${escAttr(c.idn_mA)}" />
+      </div>
+      <div>
+        <label>Polarity</label>
+        <select id="c_polarity">
+          <option value="PASS" ${c.polarityPass?"selected":""}>PASS</option>
+          <option value="FAIL" ${!c.polarityPass?"selected":""}>FAIL</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="row2">
+      <div>
+        <label>R1+R2 (Ω)</label>
+        <input inputmode="decimal" id="c_r1r2" value="${escAttr(c.r1r2_ohm)}" />
+      </div>
+      <div>
+        <label>Zs (Ω)</label>
+        <input inputmode="decimal" id="c_zs" value="${escAttr(c.zs)}" />
+      </div>
+    </div>
+
+    <div class="row2">
+      <div>
+        <label>PFC (kA)</label>
+        <input inputmode="decimal" id="c_pfc" value="${escAttr(c.pfc)}" />
+      </div>
+      <div>
+        <label>IR voltage (V)</label>
+        <select id="c_irv">
+          ${["250","500","1000"].map(v => `<option value="${v}" ${c.ir_v===v?"selected":""}>${v}</option>`).join("")}
+        </select>
+      </div>
+    </div>
+
+    <div class="row3">
+      <div>
+        <label>IR L–N (MΩ)</label>
+        <input inputmode="decimal" id="c_irln" value="${escAttr(c.ir_ln)}" />
+      </div>
+      <div>
+        <label>IR L–E (MΩ)</label>
+        <input inputmode="decimal" id="c_irlE" value="${escAttr(c.ir_le)}" />
+      </div>
+      <div>
+        <label>IR N–E (MΩ)</label>
+        <input inputmode="decimal" id="c_irnE" value="${escAttr(c.ir_ne)}" />
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:10px; background:#111214;">
+      <h2>RCD (both angles)</h2>
+      <label><input type="checkbox" id="c_halfTrip" ${c.rcd_half_trip?"checked":""}/> ½× IΔn tripped</label>
+
+      <div class="row2">
+        <div>
+          <label>½× time (ms)</label>
+          <input inputmode="numeric" id="c_halfMs" value="${escAttr(c.rcd_half_ms)}" />
+        </div>
+        <div>
+          <label>Ramp (mA)</label>
+          <input inputmode="decimal" id="c_ramp" value="${escAttr(c.rcd_ramp)}" />
+        </div>
+      </div>
+
+      <div class="row2">
+        <div>
+          <label>1× 0° (ms)</label>
+          <input inputmode="numeric" id="c_1x0" value="${escAttr(c.rcd_1x_0)}" />
+        </div>
+        <div>
+          <label>1× 180° (ms)</label>
+          <input inputmode="numeric" id="c_1x180" value="${escAttr(c.rcd_1x_180)}" />
+        </div>
+      </div>
+
+      <div class="row2">
+        <div>
+          <label>5× 0° (ms)</label>
+          <input inputmode="numeric" id="c_5x0" value="${escAttr(c.rcd_5x_0)}" />
+        </div>
+        <div>
+          <label>5× 180° (ms)</label>
+          <input inputmode="numeric" id="c_5x180" value="${escAttr(c.rcd_5x_180)}" />
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:10px; background:#111214; ${showRing?"":"display:none;"}" id="ringBlock">
+      <h2>Ring end-to-end (Ω)</h2>
+      <div class="row3">
+        <div>
+          <label>r1</label>
+          <input inputmode="decimal" id="c_ringr1" value="${escAttr(c.ring_r1)}" />
+        </div>
+        <div>
+          <label>rn</label>
+          <input inputmode="decimal" id="c_ringrn" value="${escAttr(c.ring_rn)}" />
+        </div>
+        <div>
+          <label>r2</label>
+          <input inputmode="decimal" id="c_ringr2" value="${escAttr(c.ring_r2)}" />
+        </div>
+      </div>
+    </div>
+
+    <label style="margin-top:10px;">Notes</label>
+    <textarea id="c_notes">${escHTML(c.notes)}</textarea>
+
+    <div class="btn-row" style="margin-top:12px;">
+      <button class="btn" id="btnCloseEditor">Close</button>
+      <button class="btn danger" id="btnDeleteCircuit">Delete circuit</button>
+    </div>
+  `;
+
+  const $ = (id) => document.getElementById(id);
+
+  function persist() {
+    upsertJob(job);
+    renderJobsList();
+  }
+
+  $("c_template").addEventListener("change", (e) => {
+    c.template = e.target.value;
+    const show = c.template === "Ring final";
+    $("ringBlock").style.display = show ? "block" : "none";
+    persist();
+  });
+
+  $("c_db").addEventListener("input", e => { c.db = e.target.value; persist(); });
+  $("c_ref").addEventListener("input", e => { c.circuitRef = e.target.value; persist(); });
+  $("c_desc").addEventListener("input", e => { c.description = e.target.value; persist(); });
+
+  $("c_useJobZe").addEventListener("change", e => {
+    c.useJobZe = e.target.checked;
+    $("c_zeOverride").disabled = c.useJobZe;
+    persist();
+  });
+  $("c_zeOverride").addEventListener("input", e => { c.zeOverride = e.target.value; persist(); });
+
+  $("c_deviceType").addEventListener("change", e => { c.deviceType = e.target.value; persist(); });
+  $("c_deviceRatingA").addEventListener("input", e => { c.deviceRatingA = e.target.value; persist(); });
+  $("c_deviceCurve").addEventListener("change", e => { c.deviceCurve = e.target.value; persist(); });
+
+  $("c_rcdType").addEventListener("change", e => { c.rcdType = e.target.value; persist(); });
+  $("c_idn").addEventListener("input", e => { c.idn_mA = e.target.value; persist(); });
+
+  $("c_polarity").addEventListener("change", e => { c.polarityPass = (e.target.value === "PASS"); persist(); });
+
+  $("c_r1r2").addEventListener("input", e => { c.r1r2_ohm = e.target.value; persist(); });
+  $("c_zs").addEventListener("input", e => { c.zs = e.target.value; persist(); });
+  $("c_pfc").addEventListener("input", e => { c.pfc = e.target.value; persist(); });
+
+  $("c_irv").addEventListener("change", e => { c.ir_v = e.target.value; persist(); });
+  $("c_irln").addEventListener("input", e => { c.ir_ln = e.target.value; persist(); });
+  $("c_irlE").addEventListener("input", e => { c.ir_le = e.target.value; persist(); });
+  $("c_irnE").addEventListener("input", e => { c.ir_ne = e.target.value; persist(); });
+
+  $("c_halfTrip").addEventListener("change", e => { c.rcd_half_trip = e.target.checked; persist(); });
+  $("c_halfMs").addEventListener("input", e => { c.rcd_half_ms = e.target.value; persist(); });
+  $("c_ramp").addEventListener("input", e => { c.rcd_ramp = e.target.value; persist(); });
+  $("c_1x0").addEventListener("input", e => { c.rcd_1x_0 = e.target.value; persist(); });
+  $("c_1x180").addEventListener("input", e => { c.rcd_1x_180 = e.target.value; persist(); });
+  $("c_5x0").addEventListener("input", e => { c.rcd_5x_0 = e.target.value; persist(); });
+  $("c_5x180").addEventListener("input", e => { c.rcd_5x_180 = e.target.value; persist(); });
+
+  if ($("c_ringr1")) $("c_ringr1").addEventListener("input", e => { c.ring_r1 = e.target.value; persist(); });
+  if ($("c_ringrn")) $("c_ringrn").addEventListener("input", e => { c.ring_rn = e.target.value; persist(); });
+  if ($("c_ringr2")) $("c_ringr2").addEventListener("input", e => { c.ring_r2 = e.target.value; persist(); });
+
+  $("c_notes").addEventListener("input", e => { c.notes = e.target.value; persist(); });
+
+  $("btnCloseEditor").addEventListener("click", () => {
+    wrap.style.display = "none";
+    renderJobDetail(job);
+  });
+
+  $("btnDeleteCircuit").addEventListener("click", () => {
+    if (!confirm("Delete this circuit row?")) return;
+    job.circuits = job.circuits.filter(x => x.id !== c.id);
+    persist();
+    wrap.style.display = "none";
+    renderJobDetail(job);
+    toast("Circuit deleted");
+  });
+}
+
+function render() {
+  renderJobsList();
+  const job = state.jobs.find(j => j.id === state.selectedJobId);
+  if (!job) {
+    btnHome.style.display = "none";
+    detailTitleEl.textContent = "Select a job";
+    detailSubEl.textContent = "Or create a new job to start.";
+    detailBodyEl.style.display = "none";
+    detailBodyEl.innerHTML = "";
+    return;
+  }
+  renderJobDetail(job);
+}
+
+function escHTML(s) {
+  s = (s ?? "").toString();
+  return s.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
+}
+function escAttr(s) { return escHTML(s).replaceAll('"',"&quot;"); }
+
+render();
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+}
+</script>
+</body>
+</html>
